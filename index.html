@@ -1,0 +1,785 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fiktiv Teams-chatt (demo)</title>
+  <meta name="description" content="En animerad, konfigurerbar fiktiv Teams-chatt att lägga på GitHub Pages. Editera deltagare och meddelanden i inbäddad JSON eller via messages.json." />
+  <style>
+    :root{
+      /* Justera färger vid behov */
+      --bg:#f3f2f1;              /* Teams-liknande bakgrund */
+      --card:#fff;               /* kort/bubblor */
+      --muted:#616161;          /* sekundär text */
+      --text:#202124;           /* primär text */
+      --border:#e6e6e6;
+      --me:#6264a7;             /* "min" bubbel-färg (Teams-lila) */
+      --me-text:#fff;
+      --others:#ffffff;         /* andras bubbel-färg */
+      --others-text:#202124;
+      --accent:#4f52b2;         /* knappar/markering */
+      --system-join:#22c55e;    /* grön för anslutning */
+      --system-remove:#ef4444;  /* röd för borttagning */
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0; background:var(--bg); color:var(--text); font:16px/1.45 system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+      display:flex; flex-direction:column;
+    }
+    header{
+      position:sticky; top:0; z-index:10;
+      background:linear-gradient(180deg,#fff,rgba(255,255,255,.95));
+      border-bottom:1px solid var(--border);
+      padding:.75rem 1rem; display:flex; align-items:center; gap:.75rem;
+    }
+    .dot{width:8px;height:8px;background:#7f7f7f;border-radius:999px;display:inline-block}
+    .title{font-weight:700}
+    .tag{font-size:.8rem;color:var(--muted)}
+    .controls{margin-left:auto;display:flex;gap:.5rem;align-items:center}
+    button, .btn{border:1px solid var(--border); background:#fff; border-radius:.75rem; padding:.4rem .7rem; cursor:pointer}
+    button:hover{border-color:#cfcfcf}
+    main{flex:1; display:flex; flex-direction:column;}
+    .chat{
+      flex:1; height:0; overflow-y:auto; padding:1rem; display:flex; flex-direction:column; gap:.5rem;
+      min-height:400px; max-height:calc(100vh - 120px);
+    }
+    /* Systemrad (datumlinjal och anslutningsmeddelanden) */
+    .system{
+      align-self:center; font-size:.82rem; color:var(--muted); background:#fff; 
+      border:1px solid var(--border); padding:.2rem .6rem; border-radius:999px; margin:.5rem 0
+    }
+    
+    /* Systemmeddelanden för anslutning/borttagning */
+    .system.join{
+      color:#166534; background:#dcfce7; border-color:#bbf7d0;
+    }
+    .system.remove{
+      color:#991b1b; background:#fecaca; border-color:#fca5a5;
+    }
+
+    /* Meddelanderad */
+    .row{display:flex; gap:.5rem; align-items:flex-end;}
+    .row.me{justify-content:flex-end}
+
+    .avatar{
+      width:36px; height:36px; border-radius:50%; flex:0 0 36px;
+      display:grid; place-items:center; font-weight:600; color:#fff;
+      background:#888; user-select:none;
+      box-shadow:0 1px 0 rgba(0,0,0,.04);
+    }
+
+    .bubble{
+      position:relative; max-width:min(700px,80%); padding:.55rem .7rem; border-radius:1rem; box-shadow:0 1px 0 rgba(0,0,0,.05); border:1px solid var(--border);
+      background:var(--others); color:var(--others-text);
+    }
+    .me .bubble{ background:var(--me); color:var(--me-text); border-color:transparent }
+
+    .name{font-size:.78rem; font-weight:700; margin-bottom:.15rem; opacity:.9}
+    .text{white-space:pre-wrap}
+    .meta{display:flex; gap:.4rem; align-items:center; font-size:.72rem; opacity:.8; margin-top:.25rem}
+
+    /* Skrivindikator */
+    .typing{
+      display:inline-flex; gap:.32rem; align-items:center; padding:.25rem .45rem; border-radius:.75rem; background:#e9e9ee; border:1px solid #dad9e0; color:#555; font-weight:600;
+    }
+    .typing .dot{animation:blink 1.3s infinite ease-in-out}
+    .typing .dot:nth-child(2){animation-delay:.15s}
+    .typing .dot:nth-child(3){animation-delay:.3s}
+    @keyframes blink{0%,80%,100%{opacity:.15; transform:translateY(0)}40%{opacity:1; transform:translateY(-2px)}}
+
+    /* Speciella meddelandetyper */
+    .gif-container {
+      margin-top: .5rem; border-radius: .75rem; overflow: hidden; max-width: 300px;
+      box-shadow: 0 2px 8px rgba(0,0,0,.12);
+    }
+    .gif-container img {
+      width: 100%; height: auto; display: block;
+    }
+    
+    .image-container {
+      margin-top: .5rem; border-radius: .75rem; overflow: hidden; max-width: 400px;
+      box-shadow: 0 2px 8px rgba(0,0,0,.12); cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .image-container:hover {
+      transform: translateY(-2px); box-shadow: 0 4px 16px rgba(0,0,0,.15);
+    }
+    .image-container img {
+      width: 100%; height: auto; display: block; transition: transform 0.2s ease;
+    }
+    .image-container:hover img {
+      transform: scale(1.02);
+    }
+    .image-caption {
+      padding: .5rem .75rem; background: rgba(0,0,0,.05); 
+      font-size: .8rem; color: var(--muted); font-style: italic;
+    }
+    .image-error {
+      padding: 1rem; background: #f8f9fa; border: 2px dashed #dee2e6;
+      text-align: center; color: var(--muted); font-size: .8rem;
+    }
+    
+    /* Svar/Reply funktionalitet */
+    .reply-container {
+      margin-bottom: .5rem; padding: .4rem .6rem; 
+      border-left: 3px solid var(--accent); background: rgba(79, 82, 178, 0.08);
+      border-radius: 0 .5rem .5rem 0; font-size: .8rem;
+    }
+    .reply-author {
+      font-weight: 600; color: var(--accent); margin-bottom: .15rem;
+    }
+    .reply-text {
+      color: var(--muted); line-height: 1.3; 
+      overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; 
+      -webkit-box-orient: vertical;
+    }
+    .me .reply-container {
+      border-left-color: rgba(255,255,255,0.7);
+      background: rgba(255,255,255,0.15);
+    }
+    .me .reply-author {
+      color: rgba(255,255,255,0.9);
+    }
+    .me .reply-text {
+      color: rgba(255,255,255,0.7);
+    }
+    
+    .link-preview {
+      margin-top: .5rem; border: 1px solid var(--border); border-radius: .75rem; 
+      background: #f8f9fa; padding: .75rem; max-width: 350px; cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .link-preview:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,.1); }
+    .link-preview .link-title {
+      font-weight: 600; color: var(--accent); margin-bottom: .25rem; font-size: .9rem;
+    }
+    .link-preview .link-desc {
+      color: var(--muted); font-size: .8rem; line-height: 1.3;
+    }
+    .link-preview .link-url {
+      color: var(--accent); font-size: .75rem; margin-top: .25rem; text-decoration: none;
+    }
+    
+    .attachment {
+      margin-top: .5rem; display: flex; align-items: center; gap: .75rem;
+      padding: .75rem; border: 1px solid var(--border); border-radius: .75rem;
+      background: #f8f9fa; max-width: 280px; cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .attachment:hover { background: #f0f1f2; transform: translateY(-1px); }
+    .attachment-icon {
+      width: 40px; height: 40px; border-radius: .5rem; display: grid; place-items: center;
+      font-weight: 700; color: #fff; font-size: .8rem;
+    }
+    .attachment-info .name { font-weight: 600; font-size: .85rem; }
+    .attachment-info .size { color: var(--muted); font-size: .75rem; }
+    
+    .reaction-container {
+      margin-top: .5rem; display: flex; gap: .25rem; flex-wrap: wrap;
+    }
+    .reaction {
+      position: relative;
+      display: inline-flex; align-items: center; gap: .25rem; padding: .15rem .4rem;
+      background: #e3f2fd; border: 1px solid #bbdefb; border-radius: .75rem;
+      font-size: .75rem; color: #1976d2; cursor: pointer;
+      transition: all 0.2s ease;
+      animation: reactionPop 0.3s ease-out;
+    }
+    .reaction:hover { 
+      background: #bbdefb; transform: scale(1.05); 
+    }
+    .reaction:hover .reaction-tooltip {
+      opacity: 1; visibility: visible; transform: translateY(-100%) translateX(-50%);
+    }
+    
+    .reaction-tooltip {
+      position: absolute; top: -5px; left: 50%; transform: translateX(-50%);
+      background: #333; color: white; padding: .25rem .5rem; border-radius: .375rem;
+      font-size: .65rem; white-space: nowrap; z-index: 20;
+      opacity: 0; visibility: hidden; transition: all 0.2s ease;
+    }
+    .reaction-tooltip::after {
+      content: ''; position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
+      border: 4px solid transparent; border-top-color: #333;
+    }
+    
+    @keyframes reactionPop {
+      0% { transform: scale(0) rotate(180deg); }
+      80% { transform: scale(1.1) rotate(-10deg); }
+      100% { transform: scale(1) rotate(0deg); }
+    }
+    
+    .voice-message {
+      margin-top: .5rem; display: flex; align-items: center; gap: .75rem;
+      padding: .5rem .75rem; background: #f0f4ff; border-radius: .75rem;
+      border: 1px solid #d1d9ff; max-width: 250px;
+    }
+    .voice-play-btn {
+      width: 32px; height: 32px; border-radius: 50%; background: var(--accent);
+      color: white; border: none; display: grid; place-items: center; cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .voice-play-btn:hover { background: #3d4ed8; transform: scale(1.05); }
+    .voice-duration {
+      color: var(--muted); font-size: .8rem; font-weight: 500;
+    }
+
+    /* Footer info */
+    footer{padding:.5rem 1rem; color:var(--muted); font-size:.8rem; display:flex; gap:1rem; align-items:center; border-top:1px solid var(--border); background:#fff}
+    code.inline{background:#f5f5f7;border:1px solid #e9e9ef;border-radius:.4rem;padding:.1rem .35rem}
+
+    /* Liten skärm: minska maxbredd */
+    @media (max-width:600px){ 
+      .bubble{max-width:86%} 
+      .gif-container, .image-container, .link-preview, .attachment { max-width: 250px; }
+      .voice-message { max-width: 200px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="dot"></div><div class="dot"></div><div class="dot"></div>
+    <div class="title">Teamets chatt</div>
+    <div class="tag" id="roomTag">#projekt-kanal</div>
+    <div class="controls">
+      <button id="btnRestart" title="Starta om">↻ Spela igen</button>
+      <button id="btnPause" title="Pausa/fortsätt">⏯︎ Pausa</button>
+      <label class="tag"><input type="checkbox" id="chkLoop"/> Loop</label>
+      <span class="tag">Hastighet
+        <select id="speed">
+          <option value="1">1x</option>
+          <option value="1.5">1.5x</option>
+          <option value="2">2x</option>
+        </select>
+      </span>
+    </div>
+  </header>
+  <main>
+    <div id="chat" class="chat" aria-live="polite" aria-atomic="false"></div>
+  </main>
+
+  <!-- ===== Inbäddad data (fallback om messages.json saknas) ===== -->
+  <script type="application/json" id="chat-data">
+  {
+    "room": "#omvärldsdag-2025",
+    "startsAt": "2025-12-04T08:30:00+01:00",
+    "timezone": "Europe/Stockholm",
+    "me": "anders",
+    "participants": [
+      { "id": "anders",  "name": "Anders Asplund Berggren", "color": "#2563eb" },
+      { "id": "johanna", "name": "Johanna Eklind",          "color": "#d97706" }
+    ],
+    "timeline": [
+      { "type": "system", "text": "Torsdag 4 december – Planering av Omvärldsdag i Karlskoga" },
+
+      { "type": "join",   "user": "anders",  "delayMs": 1000 },
+      { "type": "join",   "user": "johanna", "delayMs": 1500 },
+
+      { "type": "typing", "from": "anders",  "ms": 1200 },
+      {
+        "type": "message",
+        "from": "anders",
+        "text": "God morgon Johanna! ☕️\nNu ska vi få ordning på omvärldsdagen 4 december – det här blir vår stora spaningstur i kommunsverige 🌍",
+        "delayMs": 3500
+      },
+
+      { "type": "typing", "from": "johanna", "ms": 1000 },
+      {
+        "type": "message",
+        "from": "johanna",
+        "text": "God morgon! 🙋‍♀️\nJag tänker att vi kan döpa dagen till:\nHur man INTE inför stora system – live-exempel från Sverige? 😅",
+        "delayMs": 3500,
+        "mediaData": {
+          "reactions": [
+            { "emoji": "😂", "count": 1, "users": ["anders"] }
+          ]
+        }
+      },
+
+      { "type": "typing", "from": "anders", "ms": 900 },
+      {
+        "type": "message",
+        "from": "anders",
+        "text": "Haha, absolut…\nVi kan ju alltid börja med Västra Götalandsregionen och Millenium, Stockholm stad och Skolplattformen\n…och Skolverket och de digitala nationella proven.\n700 miljoner över 7 år och ändå inget gå live – det är ju också en sorts bedrift 🤯",
+        "delayMs": 5000
+      },
+
+      { "type": "typing", "from": "johanna", "ms": 1100 },
+      {
+        "type": "message",
+        "from": "johanna",
+        "text": "Frågan är bara om det är det bästa sättet att ladda våra chefer och nämnder inför dagen…\nVälkomna till omvärldsdag: här är allt som gått käpprätt åt skogen 😂",
+        "delayMs": 4000,
+        "mediaData": {
+          "reactions": [
+            { "emoji": "👍", "count": 1, "users": ["anders"] },
+            { "emoji": "😬", "count": 1, "users": ["anders"] }
+          ]
+        }
+      },
+
+      { "type": "typing", "from": "anders", "ms": 900 },
+      {
+        "type": "message",
+        "from": "anders",
+        "text": "Sant… kanske mer som ett kort humorinslag i början, inte huvudnumret 😇\nVi vill ju faktiskt visa exempel där det funkade – på riktigt.",
+        "delayMs": 3500
+      },
+
+      { "type": "typing", "from": "johanna", "ms": 1000 },
+      {
+        "type": "message",
+        "from": "johanna",
+        "text": "Okej, låt oss skifta fokus: kommuner som fått saker att lyfta istället för att krascha ✈️\nVilka vill du absolut ha med?",
+        "delayMs": 3500
+      },
+
+      { "type": "typing", "from": "anders", "ms": 1200 },
+      {
+        "type": "message",
+        "from": "anders",
+        "text": "Först ut: Eskilstuna.\nDeras miljö- och hållbarhetsarbete sticker ut – hur de vävt in klimatfrågan i styrning, vardag och utveckling.\nDet är mer än fina strategier, det händer faktiskt saker där 💚",
+        "delayMs": 4500
+      },
+
+      { "type": "typing", "from": "johanna", "ms": 900 },
+      {
+        "type": "message",
+        "from": "johanna",
+        "text": "Bra! Sen tänker jag Trosa:\nDe lyckas kombinera gott näringslivsklimat, stabil ekonomi och attraktivt boende med att behålla småskalighet och närhet.\nOch deras nytänkande inom byggnation (Årets nybyggare) plus Trosam – samverkan mellan kommun, vård, Arbetsförmedlingen och Försäkringskassan. 💡",
+        "delayMs": 5000
+      },
+
+      { "type": "typing", "from": "anders", "ms": 1100 },
+      {
+        "type": "message",
+        "from": "anders",
+        "text": "Ja! Trosam är klockrent som exempel på hur man kan jobba tillsammans istället för i stuprör.\nDet känns väldigt relevant för oss.",
+        "delayMs": 3500
+      },
+
+      { "type": "typing", "from": "anders", "ms": 900 },
+      {
+        "type": "message",
+        "from": "anders",
+        "text": "Sen vill jag ha med Höganäs:\nDe har lyckats förenkla och förtydliga styrningen, skapa samsyn mellan politik och verksamhet och samtidigt hålla stenkoll på ekonomin.\nStyrning som ett verktyg för utveckling – inte bara uppföljning. Det är precis dit vi vill 👌",
+        "delayMs": 5000
+      },
+
+      { "type": "typing", "from": "johanna", "ms": 1000 },
+      {
+        "type": "message",
+        "from": "johanna",
+        "text": "Och Vadstena måste med.\nÅrets Teknikkommun och allt arbete inom teknik- och samhällsbyggnad – där de kombinerar hållbar samhällsplanering, teknisk innovation och effektiv service.\nFokus på kvalitet, miljö och medborgarnytta – väldigt fin kombo.",
+        "delayMs": 5000
+      },
+
+      { "type": "typing", "from": "anders", "ms": 900 },
+      {
+        "type": "message",
+        "from": "anders",
+        "text": "Ja, och sist men inte minst: Strängnäs.\nDeras målmedvetna arbete mot gängkriminalitet och organiserad brottslighet är något vi verkligen kan lära av.\nTidiga och förebyggande insatser plus samverkan mellan skola, socialtjänst, polis och civilsamhälle – förankrat både politiskt och operativt. 💬🧩",
+        "delayMs": 5500
+      },
+
+      { "type": "typing", "from": "johanna", "ms": 1100 },
+      {
+        "type": "message",
+        "from": "johanna",
+        "text": "Då har vi en rätt snygg mix:\n🌱 Eskilstuna – miljö och hållbarhet\n🏘️ Trosa – näringsliv, boende och småskalighet\n📊 Höganäs – styrning som utvecklingsmotor\n🔧 Vadstena – teknikkommun och samhällsbyggnad\n🛡️ Strängnäs – brottsförebyggande och samverkan",
+        "delayMs": 5500
+      },
+
+      { "type": "typing", "from": "anders", "ms": 1000 },
+      {
+        "type": "message",
+        "from": "anders",
+        "text": "Exakt. Och vi kommer ju träffa dem digitalt innan omvärldsdagen.\nSen får deltagarna ta del av berättelserna via inspelade Teams-möten, bildspel och poddar.\nLite som en omvärldsbuffé där man kan plocka det som passar Karlskoga bäst 🍽️",
+        "delayMs": 5000
+      },
+
+      { "type": "typing", "from": "johanna", "ms": 900 },
+      {
+        "type": "message",
+        "from": "johanna",
+        "text": "…och så var det vår tredje deltagare på omvärldsdagen: AI 👀\nVi låter AI göra påannonseringar, knyta ihop pass och kanske till och med hjälpa till att sammanfatta dagen.",
+        "delayMs": 4500
+      },
+
+      { "type": "typing", "from": "anders", "ms": 1100 },
+      {
+        "type": "message",
+        "from": "anders",
+        "text": "Ja, men vi behöver kanske flagga lite snyggt för att vissa uttal och betoningar kan bli… kreativa 😅\nTyp: Häng med på resan – och ha överseende med om AIn snubblar på något ortsnamn.",
+        "delayMs": 4500,
+        "mediaData": {
+          "reactions": [
+            { "emoji": "🤖", "count": 1, "users": ["johanna"] },
+            { "emoji": "😄", "count": 1, "users": ["johanna"] }
+          ]
+        }
+      },
+
+      { "type": "typing", "from": "johanna", "ms": 1000 },
+      {
+        "type": "message",
+        "from": "johanna",
+        "text": "Precis. Budskapet till deltagarna:\nVi ska både få en ordentlig omvärldsspaning och våga testa AI-lösningar ihop.\nDet är helt okej om inte allt blir perfekt – poängen är att vi lär oss under tiden.",
+        "delayMs": 5000,
+        "mediaData": {
+          "replyTo": {
+            "from": "anders",
+            "text": "Ja, men vi behöver kanske flagga lite snyggt för att vissa uttal och betoningar kan bli… kreativa 😅"
+          }
+        }
+      },
+
+      { "type": "typing", "from": "anders", "ms": 900 },
+      {
+        "type": "message",
+        "from": "anders",
+        "text": "Då har vi ju en tydlig ram:\n🔹 Omvärldsresan genom fem kommuner\n🔹 Berättelser via film, podd och bildspel\n🔹 AI som sidekick hela dagen\n\nDet här blir en bra start för Karlskoga på nästa steg i utvecklingsresan 💫",
+        "delayMs": 5500
+      },
+
+      { "type": "typing", "from": "johanna", "ms": 900 },
+      {
+        "type": "message",
+        "from": "johanna",
+        "text": "Toppen! Då ser vi till att den här chatten dyker upp som intro.\nOm någon undrar över AIn kan vi säga: Vi testar oss fram – tillsammans. 😉",
+        "delayMs": 4500
+      },
+
+      { "type": "system", "text": "Planeringen av Omvärldsdagen fortsätter… men nu är vi igång på allvar 🚀" }
+    ]
+  }
+  </script>
+
+  <script>
+  // ====== Hjälpfunktioner ======
+  const $ = (sel, ctx=document) => ctx.querySelector(sel);
+  const $$ = (sel, ctx=document) => Array.from(ctx.querySelectorAll(sel));
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+  function initials(name){
+    return name.split(/\s+/).map(p=>p[0]).join('').slice(0,2).toUpperCase();
+  }
+
+  function fmtTime(date){
+    try{ return new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit'}).format(date); }
+    catch{ return date.toLocaleTimeString().slice(0,5) }
+  }
+
+  // ====== Ladda data (messages.json eller inbäddat) ======
+  async function loadData(){
+    const urlParam = new URLSearchParams(location.search);
+    const external = urlParam.get('src') || 'messages.json';
+    try{
+      const res = await fetch(external, {cache:'no-store'});
+      if(res.ok){
+        const json = await res.json();
+        return json;
+      }
+      throw new Error('Ingen extern messages.json');
+    }catch(err){
+      const fallback = JSON.parse(document.getElementById('chat-data').textContent);
+      return fallback;
+    }
+  }
+
+  // ====== Renderare ======
+  function makeRow({me, p, text, time, typing=false, messageType='text', mediaData=null, participants=null}){
+    const row = document.createElement('div');
+    row.className = 'row' + (me ? ' me' : '');
+
+    const avatar = document.createElement('div');
+    avatar.className = 'avatar';
+    avatar.style.background = p.color || '#888';
+    avatar.textContent = initials(p.name || p.id || '?');
+
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+
+    if(typing){
+      const w = document.createElement('div');
+      w.className = 'typing';
+      w.innerHTML = '<span class="dot"></span><span class="dot"></span><span class="dot"></span>';
+      bubble.appendChild(w);
+    } else {
+      const name = document.createElement('div');
+      name.className = 'name';
+      name.textContent = p.name || p.id || 'Okänd';
+      
+      const txt = document.createElement('div');
+      txt.className = 'text';
+      txt.textContent = text;
+      
+      bubble.appendChild(name);
+      bubble.appendChild(txt);
+      
+      // Lägg till svar/reply om det finns
+      if(mediaData && mediaData.replyTo) {
+        const replyContainer = document.createElement('div');
+        replyContainer.className = 'reply-container';
+        
+        const replyAuthor = document.createElement('div');
+        replyAuthor.className = 'reply-author';
+        
+        // Hitta den användare som svaret refererar till
+        const repliedUser = participants ? participants.find(p => p.id === mediaData.replyTo.from) : null;
+        replyAuthor.textContent = repliedUser ? repliedUser.name : mediaData.replyTo.from;
+        
+        const replyText = document.createElement('div');
+        replyText.className = 'reply-text';
+        replyText.textContent = mediaData.replyTo.text;
+        
+        replyContainer.appendChild(replyAuthor);
+        replyContainer.appendChild(replyText);
+        
+        // Lägg till reply-containern före huvudtexten
+        bubble.insertBefore(replyContainer, txt);
+      }
+      
+      // Lägg till speciellt innehåll baserat på meddelandetyp
+      if(messageType === 'gif' && mediaData) {
+        const gifContainer = document.createElement('div');
+        gifContainer.className = 'gif-container';
+        const img = document.createElement('img');
+        img.src = mediaData.url;
+        img.alt = mediaData.alt || 'GIF';
+        img.loading = 'lazy';
+        gifContainer.appendChild(img);
+        bubble.appendChild(gifContainer);
+      }
+      
+      if(messageType === 'image' && mediaData) {
+        const imageContainer = document.createElement('div');
+        imageContainer.className = 'image-container';
+        
+        const img = document.createElement('img');
+        img.src = mediaData.url;
+        img.alt = mediaData.alt || 'Bild';
+        img.loading = 'lazy';
+        
+        // Felhantering för bilder
+        img.onerror = function() {
+          imageContainer.innerHTML = `
+            <div class="image-error">
+              🖼️ Kunde inte ladda bilden<br>
+              <small>${mediaData.url}</small>
+            </div>
+          `;
+        };
+        
+        imageContainer.appendChild(img);
+        
+        // Lägg till caption om det finns
+        if(mediaData.caption) {
+          const caption = document.createElement('div');
+          caption.className = 'image-caption';
+          caption.textContent = mediaData.caption;
+          imageContainer.appendChild(caption);
+        }
+        
+        bubble.appendChild(imageContainer);
+      }
+      
+      if(messageType === 'link' && mediaData) {
+        const linkPreview = document.createElement('div');
+        linkPreview.className = 'link-preview';
+        linkPreview.innerHTML = `
+          <div class="link-title">${mediaData.title}</div>
+          <div class="link-desc">${mediaData.description}</div>
+          <a href="${mediaData.url}" class="link-url" target="_blank">${mediaData.domain}</a>
+        `;
+        bubble.appendChild(linkPreview);
+      }
+      
+      if(messageType === 'attachment' && mediaData) {
+        const attachment = document.createElement('div');
+        attachment.className = 'attachment';
+        const iconBg = mediaData.type === 'pdf' ? '#e53e3e' : 
+                     mediaData.type === 'doc' ? '#2b6cb0' : 
+                     mediaData.type === 'xls' ? '#38a169' : '#6b46c1';
+        attachment.innerHTML = `
+          <div class="attachment-icon" style="background:${iconBg}">
+            ${mediaData.type.toUpperCase()}
+          </div>
+          <div class="attachment-info">
+            <div class="name">${mediaData.filename}</div>
+            <div class="size">${mediaData.size}</div>
+          </div>
+        `;
+        bubble.appendChild(attachment);
+      }
+      
+      if(messageType === 'voice' && mediaData) {
+        const voiceMsg = document.createElement('div');
+        voiceMsg.className = 'voice-message';
+        voiceMsg.innerHTML = `
+          <button class="voice-play-btn">▶</button>
+          <div style="flex:1; height:20px; background:#ddd; border-radius:10px; position:relative;">
+            <div style="width:${mediaData.progress||30}%; height:100%; background:var(--accent); border-radius:10px;"></div>
+          </div>
+          <div class="voice-duration">${mediaData.duration}</div>
+        `;
+        bubble.appendChild(voiceMsg);
+      }
+      
+      if(mediaData && mediaData.reactions) {
+        const reactionContainer = document.createElement('div');
+        reactionContainer.className = 'reaction-container';
+        mediaData.reactions.forEach(reaction => {
+          const reactionEl = document.createElement('span');
+          reactionEl.className = 'reaction';
+          
+          // Skapa tooltip med namn på användare som reagerat
+          const userNames = reaction.users ? reaction.users.map(userId => {
+            const user = participants ? participants.find(p => p.id === userId) : null;
+            return user ? user.name : userId;
+          }).join(', ') : 'Okända användare';
+          
+          reactionEl.innerHTML = `
+            ${reaction.emoji} ${reaction.count}
+            <div class="reaction-tooltip">${userNames}</div>
+          `;
+          reactionContainer.appendChild(reactionEl);
+        });
+        bubble.appendChild(reactionContainer);
+      }
+      
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = fmtTime(time);
+      bubble.appendChild(meta);
+    }
+
+    if(me){
+      // egen rad: bubblan före avatar
+      row.appendChild(bubble);
+      row.appendChild(avatar);
+    }else{
+      row.appendChild(avatar);
+      row.appendChild(bubble);
+    }
+
+    return row;
+  }
+
+  function makeSystem(text, type = 'normal'){
+    const el = document.createElement('div');
+    el.className = 'system';
+    if(type === 'join') el.className += ' join';
+    if(type === 'remove') el.className += ' remove';
+    el.textContent = text;
+    return el;
+  }
+
+  // ====== Spelare ======
+  let abort = false;
+  let paused = false;
+  function setPaused(v){ paused = v; $('#btnPause').textContent = v ? '▶︎ Fortsätt' : '⏸︎ Pausa'; }
+
+  async function play(data){
+    abort = false; setPaused(false);
+    const chat = document.getElementById('chat');
+    chat.innerHTML = '';
+
+    $('#roomTag').textContent = data.room || '#kanal';
+
+    const byId = Object.fromEntries((data.participants||[]).map(p=>[p.id,p]));
+    const meId = data.me || null;
+
+    let cursor = new Date(data.startsAt || Date.now());
+
+    // Funktion för att hålla chatten i botten och ta bort gamla meddelanden
+    function addToChatAndScroll(element) {
+      chat.appendChild(element);
+      
+      // Ta bort gamla meddelanden om det blir för många (håll max ~50 meddelanden)
+      while(chat.children.length > 50) {
+        chat.removeChild(chat.firstChild);
+      }
+      
+      // Scrolla till botten
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    for(const step of (data.timeline||[])){
+      if(abort) return;
+
+      if(step.type === 'system'){
+        addToChatAndScroll(makeSystem(step.text));
+      }
+      else if(step.type === 'join'){
+        const p = byId[step.user] || { id: step.user, name: step.user };
+        const text = `${p.name || p.id} anslöt till chatten`;
+        addToChatAndScroll(makeSystem(text, 'join'));
+        const speed = parseFloat($('#speed').value)||1;
+        await waitWhile((step.delayMs || 1000) / speed);
+        cursor = new Date(cursor.getTime() + Math.max(10_000, (step.delayMs||1000)*2));
+      }
+      else if(step.type === 'remove'){
+        const removedBy = byId[step.removedBy] || { id: step.removedBy, name: step.removedBy };
+        const removedUser = byId[step.removedUser] || { id: step.removedUser, name: step.removedUser };
+        const text = `${removedBy.name || removedBy.id} tog bort ${removedUser.name || removedUser.id} från chatten`;
+        addToChatAndScroll(makeSystem(text, 'remove'));
+        const speed = parseFloat($('#speed').value)||1;
+        await waitWhile((step.delayMs || 1000) / speed);
+        cursor = new Date(cursor.getTime() + Math.max(10_000, (step.delayMs||1000)*2));
+      }
+      else if(step.type === 'typing'){
+        const p = byId[step.from] || { id: step.from, name: step.from, color: '#888' };
+        const row = makeRow({me: step.from===meId, p, typing:true});
+        addToChatAndScroll(row);
+        const speed = parseFloat($('#speed').value)||1;
+        await waitWhile(step.ms / speed);
+        row.remove();
+      }
+      else if(step.type === 'message'){
+        const p = byId[step.from] || { id: step.from, name: step.from, color: '#888' };
+        const row = makeRow({
+          me: step.from===meId, 
+          p, 
+          text: step.text, 
+          time: cursor, 
+          messageType: step.messageType || 'text',
+          mediaData: step.mediaData || null,
+          participants: data.participants
+        });
+        addToChatAndScroll(row);
+        const speed = parseFloat($('#speed').value)||1;
+        await waitWhile((step.delayMs || 500) / speed);
+        // öka klockan lite så det ser rimligt ut
+        cursor = new Date(cursor.getTime() + Math.max(30_000, (step.delayMs||500)*5));
+      }
+    }
+
+    if($('#chkLoop').checked && !abort){
+      await sleep(600);
+      play(data);
+    }
+  }
+
+  async function waitWhile(ms){
+    const start = performance.now();
+    while(performance.now() - start < ms){
+      if(abort) return;
+      if(paused){ await sleep(60); continue; }
+      await sleep(16);
+    }
+  }
+
+  // ====== UI-hooks ======
+  document.addEventListener('DOMContentLoaded', async () => {
+    const data = await loadData();
+    $('#btnRestart').addEventListener('click', ()=>{ abort = true; play(data); });
+    $('#btnPause').addEventListener('click', ()=> setPaused(!paused));
+    $('#speed').addEventListener('change', ()=>{});
+
+    play(data);
+  });
+  </script>
+</body>
+</html>
